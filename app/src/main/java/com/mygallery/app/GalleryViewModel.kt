@@ -65,6 +65,28 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var viewerStart by mutableIntStateOf(0)
         private set
 
+    /** Viewer mein aakhri dekhi gayi photo: wapas aane par grid wahin scroll hota hai. */
+    var returnToId by mutableStateOf<Long?>(null)
+
+    /** Full-screen video player mein kaun si video chal rahi hai. */
+    var playerItem by mutableStateOf<MediaItem?>(null)
+        private set
+
+    private val playerPrefs = app.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+
+    /** Screen par double-tap se kitne second aage/peeche (10 ya 30). */
+    var doubleTapSeconds by mutableIntStateOf(playerPrefs.getInt("double_tap", 30))
+        private set
+
+    fun setDoubleTap(seconds: Int) {
+        doubleTapSeconds = seconds
+        playerPrefs.edit().putInt("double_tap", seconds).apply()
+    }
+
+    fun openPlayer(item: MediaItem) {
+        playerItem = item
+    }
+
     private var started = false
     private var refreshJob: Job? = null
 
@@ -116,6 +138,12 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun openViewer(items: List<MediaItem>, index: Int) {
         viewerItems = items
         viewerStart = index
+        returnToId = null
+    }
+
+    /** Viewer band hote waqt: jis photo par the woh yaad rakho. */
+    fun onViewerClosed(lastId: Long?) {
+        returnToId = lastId
     }
 
     // ---------- Favourites ----------

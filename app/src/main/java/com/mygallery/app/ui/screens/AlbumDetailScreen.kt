@@ -96,7 +96,10 @@ fun AlbumDetailScreen(vm: GalleryViewModel, nav: NavController, requester: Media
                 onHeaderClick = { ids ->
                     selected = if (ids.all { it in selected }) selected - ids.toSet() else selected + ids
                 },
-                onColumnsChange = { columns = it.coerceIn(2, 7) }
+                onColumnsChange = { columns = it.coerceIn(2, 7) },
+                scrollToId = vm.returnToId,
+                onScrolledTo = { vm.returnToId = null },
+                autoPreview = true
             )
         }
     }

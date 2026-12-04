@@ -9,7 +9,7 @@
         android:pathData="M34,36h40a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4h-40a4,4 0,0 1,-4 -4v-28a4,4 0,0 1,4 -4z" />
     <!-- Mountains -->
     <path
-        android:fillColor="#1E88E5"
+        android:fillColor="#E53950"
         android:pathData="M35,67L47,52L55,62L61,55L73,67Z" />
     <!-- Sun -->
     <path

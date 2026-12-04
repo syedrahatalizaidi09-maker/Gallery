@@ -29,6 +29,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.runtime.rememberUpdatedState
+import com.mygallery.app.ui.Routes
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -114,6 +116,12 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
     var showInfo by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val current = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+
+    // Wapas jaate waqt grid ko batao ke aakhri photo kaun si thi
+    val latestId by rememberUpdatedState(current.id)
+    DisposableEffect(Unit) {
+        onDispose { vm.onViewerClosed(latestId) }
+    }
     val isFav = current.id in favorites
 
     Box(
@@ -128,7 +136,14 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
         ) { page ->
             val item = items[page]
             if (item.isVideo) {
-                VideoPage(item, active = pagerState.settledPage == page, onTap = { showUi = !showUi })
+                VideoThumbPage(
+                    item,
+                    onPlay = {
+                        vm.openPlayer(item)
+                        nav.navigate(Routes.VIDEO)
+                    },
+                    onTap = { showUi = !showUi }
+                )
             } else {
                 ZoomableImage(item, onTap = { showUi = !showUi })
             }
@@ -299,122 +314,31 @@ fun ZoomableImage(item: MediaItem, onTap: () -> Unit) {
     )
 }
 
-/** Video player (sirf us waqt chalta hai jab page screen par ho). */
-@androidx.annotation.OptIn(UnstableApi::class)
+/** Viewer mein video: thumbnail + play button. Dabane par full video player khulta hai. */
 @Composable
-fun VideoPage(item: MediaItem, active: Boolean, onTap: () -> Unit = {}) {
-    val context = LocalContext.current
-    if (!active) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            AsyncImage(
-                model = item.uri,
-                contentDescription = item.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-            Icon(Icons.Filled.PlayCircle, null, tint = Color.White, modifier = Modifier.size(64.dp))
-        }
-        return
-    }
-
-    val player = remember(item.id) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
-            prepare()
-            playWhenReady = true
-        }
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(player, lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            player.release()
-        }
-    }
-
-    var isPlaying by remember { mutableStateOf(true) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var controlsVisible by remember { mutableStateOf(true) }
-
-    LaunchedEffect(player) {
-        while (true) {
-            isPlaying = player.isPlaying
-            position = player.currentPosition
-            duration = player.duration.coerceAtLeast(0L)
-            delay(250)
-        }
-    }
-
+fun VideoThumbPage(item: MediaItem, onPlay: () -> Unit, onTap: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = {
-                    controlsVisible = !controlsVisible
-                    onTap()
-                })
-            }
+            .pointerInput(item.id) { detectTapGestures(onTap = { onTap() }) },
+        contentAlignment = Alignment.Center
     ) {
-        // useController = false: is se swipe karke agli photo par ja sakte hain
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    this.player = player
-                    useController = false
-                }
-            },
+        AsyncImage(
+            model = item.uri,
+            contentDescription = item.name,
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
-
-        if (controlsVisible) {
-            IconButton(
-                onClick = {
-                    if (player.isPlaying) player.pause()
-                    else {
-                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-                        player.play()
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(72.dp)
-                    .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-            ) {
-                Icon(
-                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(44.dp)
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 72.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                Slider(
-                    value = if (duration > 0) position.toFloat() / duration else 0f,
-                    onValueChange = { f ->
-                        if (duration > 0) {
-                            position = (f * duration).toLong()
-                            player.seekTo(position)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                )
-                Text(formatDuration(duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
-            }
+        IconButton(
+            onClick = onPlay,
+            modifier = Modifier
+                .size(76.dp)
+                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+        ) {
+            Icon(
+                Icons.Filled.PlayArrow, contentDescription = "Play video",
+                tint = Color.White, modifier = Modifier.size(48.dp)
+            )
         }
     }
 }
@@ -467,14 +391,18 @@ fun ExternalViewer(uri: Uri, mimeType: String?, onClose: () -> Unit) {
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        if (isVideo) VideoPage(item, active = true) else ZoomableImage(item, onTap = {})
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close", tint = Color.White)
+        if (isVideo) {
+            FullVideoPlayer(item, onBack = onClose, onDelete = null)
+        } else {
+            ZoomableImage(item, onTap = {})
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close", tint = Color.White)
+            }
         }
     }
 }

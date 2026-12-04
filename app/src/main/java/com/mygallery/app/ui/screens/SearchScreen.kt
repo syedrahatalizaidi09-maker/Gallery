@@ -93,7 +93,10 @@ fun SearchScreen(vm: GalleryViewModel, nav: NavController) {
                     vm.openViewer(results, i)
                     nav.navigate(Routes.VIEWER)
                 },
-                onItemLongClick = {}
+                onItemLongClick = {},
+                scrollToId = vm.returnToId,
+                onScrolledTo = { vm.returnToId = null },
+                autoPreview = true
             )
         }
     }

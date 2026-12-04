@@ -174,7 +174,10 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
                     onHeaderClick = { ids ->
                         selected = if (ids.all { it in selected }) selected - ids.toSet() else selected + ids
                     },
-                    onColumnsChange = vm::setGridColumns
+                    onColumnsChange = vm::setGridColumns,
+                    scrollToId = vm.returnToId,
+                    onScrolledTo = { vm.returnToId = null },
+                    autoPreview = true
                 )
             }
             1 -> AlbumsContent(vm, padding) { key -> nav.navigate(Routes.album(key)) }

@@ -1,5 +1,6 @@
 package com.mygallery.app.ui.components
 
+import android.view.TextureView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,17 +11,21 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,12 +36,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,9 +55,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.mygallery.app.data.MediaItem
+import kotlinx.coroutines.delay
 
 private sealed interface GridRow {
     val key: Any
@@ -80,6 +96,8 @@ private fun buildRows(items: List<MediaItem>, grouped: Boolean): List<GridRow> {
  *  - date ke hisaab se headers
  *  - do ungliyon se pinch karke grid chhota/bara
  *  - long-press se selection
+ *  - videos grid mein khud chalte hain (bina awaaz)
+ *  - viewer se wapas aane par aakhri dekhi photo tak scroll
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -95,11 +113,79 @@ fun MediaGrid(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     onHeaderClick: ((List<Long>) -> Unit)? = null,
     onColumnsChange: ((Int) -> Unit)? = null,
-    badge: (@Composable BoxScope.(MediaItem) -> Unit)? = null
+    badge: (@Composable BoxScope.(MediaItem) -> Unit)? = null,
+    state: LazyGridState = rememberLazyGridState(),
+    scrollToId: Long? = null,
+    onScrolledTo: () -> Unit = {},
+    autoPreview: Boolean = false
 ) {
     val rows = remember(items, grouped) { buildRows(items, grouped) }
     val selectionMode = selected.isNotEmpty()
     val currentOnColumnsChange by rememberUpdatedState(onColumnsChange)
+    val context = LocalContext.current
+
+    // Viewer se wapas aaye to us photo tak scroll karo jo aakhri dafa dekhi thi
+    LaunchedEffect(scrollToId, rows) {
+        val id = scrollToId ?: return@LaunchedEffect
+        val idx = rows.indexOfFirst { it is CellRow && it.item.id == id }
+        if (idx >= 0) {
+            val visible = state.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: -1
+            val last = visible.lastOrNull()?.index ?: -1
+            val comfortablyVisible = idx > first && idx < last
+            if (!comfortablyVisible) {
+                state.scrollToItem(idx, -(state.layoutInfo.viewportSize.height / 3))
+            }
+        }
+        onScrolledTo()
+    }
+
+    // Grid mein chalne wali video ke liye ek hi player
+    val previewPlayer = remember(autoPreview) {
+        if (!autoPreview) null
+        else ExoPlayer.Builder(context).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_ONE
+        }
+    }
+    DisposableEffect(previewPlayer) {
+        onDispose { previewPlayer?.release() }
+    }
+    var previewId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(previewPlayer, rows) {
+        val player = previewPlayer ?: return@LaunchedEffect
+        var secondsOnCurrent = 0
+        while (true) {
+            val visibleVideos = state.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                (rows.getOrNull(info.index) as? CellRow)?.item?.takeIf { it.isVideo }
+            }
+            if (visibleVideos.isEmpty() || state.isScrollInProgress) {
+                if (previewId != null) {
+                    player.stop()
+                    previewId = null
+                }
+            } else {
+                val current = visibleVideos.indexOfFirst { it.id == previewId }
+                // Har 5 second baad screen par agli video
+                val next = when {
+                    current < 0 -> visibleVideos.first()
+                    secondsOnCurrent >= 5 -> visibleVideos[(current + 1) % visibleVideos.size]
+                    else -> null
+                }
+                if (next != null) {
+                    if (next.id != previewId) {
+                        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(next.uri))
+                        player.prepare()
+                        player.play()
+                        previewId = next.id
+                    }
+                    secondsOnCurrent = 0
+                }
+            }
+            delay(1000)
+            secondsOnCurrent++
+        }
+    }
 
     val pinchModifier = if (onColumnsChange != null) {
         Modifier.pointerInput(columns) {
@@ -124,6 +210,7 @@ fun MediaGrid(
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
+        state = state,
         modifier = modifier
             .fillMaxSize()
             .then(pinchModifier),
@@ -149,7 +236,8 @@ fun MediaGrid(
                     isFavorite = row.item.id in favorites,
                     onClick = { onItemClick(row.index) },
                     onLongClick = { onItemLongClick(row.item) },
-                    badge = badge
+                    badge = badge,
+                    previewPlayer = if (row.item.id == previewId) previewPlayer else null
                 )
             }
         }
@@ -187,7 +275,8 @@ private fun Thumbnail(
     isFavorite: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    badge: (@Composable BoxScope.(MediaItem) -> Unit)?
+    badge: (@Composable BoxScope.(MediaItem) -> Unit)?,
+    previewPlayer: ExoPlayer? = null
 ) {
     val context = LocalContext.current
     val request = remember(item.uri) {
@@ -208,6 +297,9 @@ private fun Thumbnail(
                 .fillMaxSize()
                 .then(if (selected) Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp)) else Modifier)
         )
+        if (previewPlayer != null && !selected) {
+            VideoPreviewSurface(previewPlayer, Modifier.fillMaxSize())
+        }
         if (item.isVideo) {
             Row(
                 modifier = Modifier
@@ -242,5 +334,51 @@ private fun Thumbnail(
                     .size(22.dp)
             )
         }
+    }
+}
+
+/** Grid ke andar chhota sa (crop kiya hua) chalta video. */
+@Composable
+private fun VideoPreviewSurface(player: ExoPlayer, modifier: Modifier) {
+    val context = LocalContext.current
+    val textureView = remember { TextureView(context) }
+    var firstFrame by remember { mutableStateOf(false) }
+    var videoSize by remember { mutableStateOf(player.videoSize) }
+
+    DisposableEffect(player, textureView) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrame = true
+            }
+
+            override fun onVideoSizeChanged(size: VideoSize) {
+                videoSize = size
+            }
+        }
+        player.addListener(listener)
+        player.setVideoTextureView(textureView)
+        onDispose {
+            player.removeListener(listener)
+            player.clearVideoTextureView(textureView)
+        }
+    }
+
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        val rotated = videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270
+        val vw = (if (rotated) videoSize.height else videoSize.width) * videoSize.pixelWidthHeightRatio
+        val vh = (if (rotated) videoSize.width else videoSize.height).toFloat()
+        // "Center crop": video ko itna bara karo ke poora dabba bhar jaye
+        val (w, h) = if (vw > 0f && vh > 0f && maxHeight.value > 0f) {
+            val videoRatio = vw / vh
+            val boxRatio = maxWidth.value / maxHeight.value
+            if (videoRatio > boxRatio) (maxHeight * videoRatio) to maxHeight
+            else maxWidth to (maxWidth / videoRatio)
+        } else maxWidth to maxHeight
+        AndroidView(
+            factory = { textureView },
+            modifier = Modifier
+                .requiredSize(w, h)
+                .alpha(if (firstFrame) 1f else 0f)
+        )
     }
 }

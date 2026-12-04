@@ -55,7 +55,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
 
-    // Video player
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
+    // Video player (MP4, MKV, WebM, AVI, MOV, 3GP, FLV, TS...)
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-ui:1.5.0")
+    // FFmpeg audio decoders (AC3, E-AC3, DTS, TrueHD, etc.) for MKV / AVI files
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 }

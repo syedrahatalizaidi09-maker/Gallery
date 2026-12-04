@@ -16,6 +16,7 @@ import com.mygallery.app.ui.screens.AlbumDetailScreen
 import com.mygallery.app.ui.screens.HomeScreen
 import com.mygallery.app.ui.screens.SearchScreen
 import com.mygallery.app.ui.screens.TrashScreen
+import com.mygallery.app.ui.screens.VideoPlayerScreen
 import com.mygallery.app.ui.screens.ViewerScreen
 
 /** Android ka "Allow delete?" popup dikhata hai aur OK hone par [onDone] chalata hai. */
@@ -48,6 +49,7 @@ object Routes {
     const val VIEWER = "viewer"
     const val TRASH = "trash"
     const val SEARCH = "search"
+    const val VIDEO = "video"
     fun album(key: String) = "album/$key"
 }
 
@@ -64,5 +66,6 @@ fun GalleryApp(vm: GalleryViewModel) {
         composable(Routes.VIEWER) { ViewerScreen(vm, nav, requester) }
         composable(Routes.TRASH) { TrashScreen(vm, nav, requester) }
         composable(Routes.SEARCH) { SearchScreen(vm, nav) }
+        composable(Routes.VIDEO) { VideoPlayerScreen(vm, nav, requester) }
     }
 }

@@ -2,5 +2,5 @@
     <style name="Theme.Gallery" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
-    <color name="ic_launcher_background">#1E88E5</color>
+    <color name="ic_launcher_background">#E53950</color>
 </resources>

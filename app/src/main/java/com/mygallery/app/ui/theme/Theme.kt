@@ -1,25 +1,38 @@
 package com.mygallery.app.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-/** Phone ke dark/light mode aur wallpaper colors ke mutabiq theme. */
+/** Samsung jaisa laal (red) accent, phone ke dark/light mode ke mutabiq. */
+private val Red = Color(0xFFE53950)
+private val RedDark = Color(0xFFFF6B7D)
+
+private val LightColors = lightColorScheme(
+    primary = Red,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFDADC),
+    onPrimaryContainer = Color(0xFF410008),
+    secondaryContainer = Color(0xFFFFE4E6),
+    onSecondaryContainer = Color(0xFF410008)
+)
+
+private val DarkColors = darkColorScheme(
+    primary = RedDark,
+    onPrimary = Color(0xFF5F0012),
+    primaryContainer = Color(0xFF8C1D2E),
+    onPrimaryContainer = Color(0xFFFFDADC),
+    secondaryContainer = Color(0xFF5A2A30),
+    onSecondaryContainer = Color(0xFFFFDADC)
+)
+
 @Composable
 fun GalleryTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(
+        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        content = content
+    )
 }
