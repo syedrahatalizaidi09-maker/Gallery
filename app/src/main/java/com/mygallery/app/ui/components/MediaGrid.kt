@@ -1,5 +1,11 @@
 package com.mygallery.app.ui.components
 
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import android.view.TextureView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -74,23 +80,33 @@ private sealed interface GridRow {
     val key: Any
 }
 
-private data class HeaderRow(val title: String, val dayKey: Long, val ids: List<Long>) : GridRow {
-    override val key: Any get() = "h_$dayKey"
+private data class HeaderRow(val title: String, val groupKey: String, val ids: List<Long>) : GridRow {
+    override val key: Any get() = "h_$groupKey"
 }
 
 private data class CellRow(val item: MediaItem, val index: Int) : GridRow {
     override val key: Any get() = item.id
 }
 
-private fun buildRows(items: List<MediaItem>, grouped: Boolean): List<GridRow> {
+/** Itne ya zyada columns par grid mahine (Month view) ke hisaab se. */
+private const val MONTH_VIEW_COLUMNS = 6
+
+private val monthTitle = java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.getDefault())
+
+private fun buildRows(items: List<MediaItem>, grouped: Boolean, byMonth: Boolean): List<GridRow> {
     if (!grouped) return items.mapIndexed { i, item -> CellRow(item, i) }
     val rows = ArrayList<GridRow>(items.size + 64)
+    fun groupOf(item: MediaItem): String {
+        val d = localDate(item.dateTaken)
+        return if (byMonth) "m_${d.year}_${d.monthValue}" else "d_${d.toEpochDay()}"
+    }
     var i = 0
     while (i < items.size) {
-        val day = localDate(items[i].dateTaken)
+        val group = groupOf(items[i])
         var j = i
-        while (j < items.size && localDate(items[j].dateTaken) == day) j++
-        rows += HeaderRow(formatDateHeader(items[i].dateTaken), day.toEpochDay(), items.subList(i, j).map { it.id })
+        while (j < items.size && groupOf(items[j]) == group) j++
+        val title = if (byMonth) localDate(items[i].dateTaken).format(monthTitle) else formatDateHeader(items[i].dateTaken)
+        rows += HeaderRow(title, group, items.subList(i, j).map { it.id })
         for (k in i until j) rows += CellRow(items[k], k)
         i = j
     }
@@ -123,9 +139,11 @@ fun MediaGrid(
     state: LazyGridState = rememberLazyGridState(),
     scrollToId: Long? = null,
     onScrolledTo: () -> Unit = {},
-    autoPreview: Boolean = false
+    autoPreview: Boolean = false,
+    onDragSelect: ((Set<Long>) -> Unit)? = null
 ) {
-    val rows = remember(items, grouped) { buildRows(items, grouped) }
+    val byMonth = grouped && columns >= MONTH_VIEW_COLUMNS
+    val rows = remember(items, grouped, byMonth) { buildRows(items, grouped, byMonth) }
     val selectionMode = selected.isNotEmpty()
     val currentOnColumnsChange by rememberUpdatedState(onColumnsChange)
     val context = LocalContext.current
@@ -160,6 +178,71 @@ fun MediaGrid(
         }
     }
 
+    // Samsung jaisa: long-press karke ungli ghumao, beech ki saari photos select
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnDragSelect by rememberUpdatedState(onDragSelect)
+
+    fun cellIndexAt(pos: Offset): Int? {
+        val info = state.layoutInfo
+        val y = pos.y.toInt() + info.viewportStartOffset
+        val x = pos.x.toInt()
+        return info.visibleItemsInfo.firstOrNull {
+            it.offset.y <= y && y < it.offset.y + it.size.height &&
+                it.offset.x <= x && x < it.offset.x + it.size.width &&
+                rows.getOrNull(it.index) is CellRow
+        }?.index
+    }
+
+    val dragSelectModifier = if (onDragSelect != null) {
+        Modifier.pointerInput(rows) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Long-press ka intezar: ungli hil gayi ya uth gayi to yeh scroll/tap hai
+                val notLongPress = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    var cancelled = false
+                    while (!cancelled) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        val c = ev.changes.firstOrNull { it.id == down.id }
+                        cancelled = c == null || !c.pressed || ev.changes.size > 1 ||
+                            (c.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    }
+                    true
+                }
+                if (notLongPress != null) return@awaitEachGesture
+
+                val anchor = cellIndexAt(down.position) ?: return@awaitEachGesture
+                val anchorId = (rows[anchor] as CellRow).item.id
+                val base = latestSelected
+                val adding = anchorId !in base
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                fun selectTo(toIdx: Int) {
+                    val lo = minOf(anchor, toIdx)
+                    val hi = maxOf(anchor, toIdx)
+                    val ids = (lo..hi).mapNotNull { (rows.getOrNull(it) as? CellRow)?.item?.id }.toSet()
+                    latestOnDragSelect?.invoke(if (adding) base + ids else base - ids)
+                }
+                selectTo(anchor)
+
+                val edge = 72.dp.toPx()
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    ev.changes.forEach { it.consume() }
+                    if (!c.pressed) break
+                    cellIndexAt(c.position)?.let { selectTo(it) }
+                    // Kinare par aao to grid khud scroll ho
+                    when {
+                        c.position.y < edge -> scope.launch { state.scrollBy(-28f) }
+                        c.position.y > size.height - edge -> scope.launch { state.scrollBy(28f) }
+                    }
+                }
+            }
+        }
+    } else Modifier
+
     val pinchModifier = if (onColumnsChange != null) {
         Modifier.pointerInput(columns) {
             awaitEachGesture {
@@ -186,7 +269,8 @@ fun MediaGrid(
         state = state,
         modifier = modifier
             .fillMaxSize()
-            .then(pinchModifier),
+            .then(pinchModifier)
+            .then(dragSelectModifier),
         contentPadding = contentPadding
     ) {
         items(
@@ -208,7 +292,7 @@ fun MediaGrid(
                     selectionMode = selectionMode,
                     isFavorite = row.item.id in favorites,
                     onClick = { onItemClick(row.index) },
-                    onLongClick = { onItemLongClick(row.item) },
+                    onLongClick = { if (onDragSelect == null) onItemLongClick(row.item) },
                     badge = badge,
                     previewActive = row.item.id in activePreviewIds
                 )

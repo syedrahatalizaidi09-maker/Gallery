@@ -30,7 +30,8 @@ class MediaRepository(context: Context) {
         MediaColumns.WIDTH,
         MediaColumns.HEIGHT,
         MediaColumns.MIME_TYPE,
-        MediaColumns.DATE_EXPIRES
+        MediaColumns.DATE_EXPIRES,
+        MediaColumns.RELATIVE_PATH
     )
 
     suspend fun loadMedia(): List<MediaItem> = withContext(Dispatchers.IO) { query(trashed = false) }
@@ -67,6 +68,7 @@ class MediaRepository(context: Context) {
                 val heightCol = c.getColumnIndexOrThrow(MediaColumns.HEIGHT)
                 val mimeCol = c.getColumnIndexOrThrow(MediaColumns.MIME_TYPE)
                 val expiresCol = c.getColumnIndexOrThrow(MediaColumns.DATE_EXPIRES)
+                val pathCol = c.getColumnIndexOrThrow(MediaColumns.RELATIVE_PATH)
 
                 while (c.moveToNext()) {
                     val id = c.getLong(idCol)
@@ -89,7 +91,8 @@ class MediaRepository(context: Context) {
                         width = c.getInt(widthCol),
                         height = c.getInt(heightCol),
                         mimeType = c.getString(mimeCol) ?: if (isVideo) "video/*" else "image/*",
-                        dateExpires = c.getLong(expiresCol)
+                        dateExpires = c.getLong(expiresCol),
+                        relativePath = c.getString(pathCol) ?: ""
                     )
                 }
             }

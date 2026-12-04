@@ -16,6 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFolderUpload
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mygallery.app.ui.itemsText
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.BottomAppBar
@@ -155,7 +163,7 @@ fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> Unit) {
     )
 }
 
-/** Selected items par Favourite / Share / Delete. */
+/** Selected items par Share / Favourite / Copy / Move / Delete (Samsung jaisa). */
 @Composable
 fun SelectionActionBar(
     items: List<MediaItem>,
@@ -164,22 +172,71 @@ fun SelectionActionBar(
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
+    var albumMode by remember { mutableStateOf<String?>(null) }
+
+    albumMode?.let { mode ->
+        MoveCopyDialog(
+            mode = mode,
+            items = items,
+            vm = vm,
+            requester = requester,
+            onDismiss = { albumMode = null },
+            onFinished = {
+                albumMode = null
+                onDone()
+            }
+        )
+    }
+
     ActionBar(
         listOf(
+            BarAction(Icons.Outlined.Share, "Share") { shareItems(context, items) },
             BarAction(Icons.Outlined.FavoriteBorder, "Favourite") {
                 vm.toggleFavorite(items.map { it.id })
                 onDone()
             },
-            BarAction(Icons.Outlined.Share, "Share") { shareItems(context, items) },
+            BarAction(Icons.Outlined.LibraryAdd, "Copy") { albumMode = "copy" },
+            BarAction(Icons.Outlined.DriveFolderUpload, "Move") { albumMode = "move" },
             BarAction(Icons.Outlined.Delete, "Delete") {
                 val ids = items.map { it.id }.toSet()
-                requester.request(vm.trashRequest(items)) {
+                requester.requestWithConfirm(
+                    "Move ${itemsText(items.size)} to the Recycle bin?",
+                    "Move to Recycle bin",
+                    vm.trashRequest(items)
+                ) {
                     vm.onRemoved(ids)
                     onDone()
                 }
             }
         )
     )
+}
+
+/** Album chun kar Move ya Copy. */
+@Composable
+fun MoveCopyDialog(
+    mode: String,
+    items: List<MediaItem>,
+    vm: GalleryViewModel,
+    requester: MediaRequester,
+    onDismiss: () -> Unit,
+    onFinished: () -> Unit
+) {
+    val albums by vm.albums.collectAsStateWithLifecycle()
+    val move = mode == "move"
+    AlbumPickerDialog(
+        title = if (move) "Move to album" else "Copy to album",
+        albums = if (move) albums.filterNot { a -> items.all { it.bucketId == a.id } } else albums,
+        onDismiss = onDismiss
+    ) { path, name ->
+        val chosen = items.toList()
+        if (move) {
+            requester.request(vm.writeRequest(chosen)) { vm.moveItems(chosen, path, name) }
+        } else {
+            vm.copyItems(chosen, path, name)
+        }
+        onFinished()
+    }
 }
 
 @Composable

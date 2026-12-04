@@ -99,7 +99,8 @@ fun AlbumDetailScreen(vm: GalleryViewModel, nav: NavController, requester: Media
                 onColumnsChange = { columns = it.coerceIn(2, 7) },
                 scrollToId = vm.returnToId,
                 onScrolledTo = { vm.returnToId = null },
-                autoPreview = true
+                autoPreview = true,
+                onDragSelect = { selected = it }
             )
         }
     }

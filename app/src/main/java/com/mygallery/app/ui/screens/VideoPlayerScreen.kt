@@ -134,14 +134,20 @@ fun VideoPlayerScreen(vm: GalleryViewModel, nav: NavController, requester: Media
         onBack = { nav.popBackStack() },
         onDelete = {
             val target = item
-            requester.request(vm.trashRequest(listOf(target))) {
+            requester.requestWithConfirm(
+                "Move this video to the Recycle bin?", "Move to Recycle bin",
+                vm.trashRequest(listOf(target))
+            ) {
                 vm.onRemoved(setOf(target.id))
                 nav.popBackStack()
             }
         },
         onDeleteForever = {
             val target = item
-            requester.request(vm.deleteForeverRequest(listOf(target))) {
+            requester.requestWithConfirm(
+                "Delete this video permanently? It can't be restored.", "Delete",
+                vm.deleteForeverRequest(listOf(target))
+            ) {
                 vm.onRemoved(setOf(target.id))
                 nav.popBackStack()
             }

@@ -1,5 +1,6 @@
 package com.mygallery.app.ui.screens
 
+import com.mygallery.app.ui.itemsText
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
@@ -61,7 +62,12 @@ fun TrashScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReques
                     },
                     actions = {
                         if (trash.isNotEmpty()) {
-                            TextButton(onClick = { requester.request(vm.deleteForeverRequest(trash)) { vm.refresh() } }) {
+                            TextButton(onClick = {
+                                requester.requestWithConfirm(
+                                    "Delete all ${itemsText(trash.size)} in the Recycle bin permanently?", "Delete all",
+                                    vm.deleteForeverRequest(trash)
+                                ) { vm.refresh() }
+                            }) {
                                 Text("Empty")
                             }
                         }
@@ -81,7 +87,10 @@ fun TrashScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReques
                             }
                         },
                         BarAction(Icons.Outlined.DeleteForever, "Delete") {
-                            requester.request(vm.deleteForeverRequest(items)) {
+                            requester.requestWithConfirm(
+                                "Delete ${itemsText(items.size)} permanently? This can't be undone.", "Delete",
+                                vm.deleteForeverRequest(items)
+                            ) {
                                 selected = emptySet()
                                 vm.refresh()
                             }

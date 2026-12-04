@@ -1,5 +1,14 @@
 package com.mygallery.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.mygallery.app.ui.canManageMedia
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +95,44 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     BackHandler(enabled = selected.isEmpty() && tab != 0) { tab = 0 }
 
+    // Pehli dafa: "Media management" ki ijazat maango (phir delete/move par Android popup nahi)
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("app", Context.MODE_PRIVATE) }
+    var askManageMedia by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !canManageMedia(context) && !prefs.getBoolean("asked_manage_media", false)
+        )
+    }
+    if (askManageMedia) {
+        AlertDialog(
+            onDismissRequest = {
+                askManageMedia = false
+                prefs.edit().putBoolean("asked_manage_media", true).apply()
+            },
+            title = { Text("Delete and move without pop-ups") },
+            text = {
+                Text(
+                    "Allow Gallery to manage media so it can delete, restore and move your pictures " +
+                        "with a single tap, like Samsung Gallery. Turn on \"Allow\" on the next screen."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askManageMedia = false
+                    prefs.edit().putBoolean("asked_manage_media", true).apply()
+                    openManageMedia(context)
+                }) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askManageMedia = false
+                    prefs.edit().putBoolean("asked_manage_media", true).apply()
+                }) { Text("Not now") }
+            }
+        )
+    }
+
     // One UI jaisa: bara title jo scroll karne par chhota ho jata hai
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -132,6 +179,12 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
                                     DropdownMenuItem(
                                         text = { Text("Smaller thumbnails") },
                                         onClick = { vm.setGridColumns(columns + 1); menuOpen = false }
+                                    )
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canManageMedia(context)) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete without pop-ups") },
+                                        onClick = { menuOpen = false; openManageMedia(context) }
                                     )
                                 }
                                 DropdownMenuItem(
@@ -198,7 +251,8 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
                     onColumnsChange = vm::setGridColumns,
                     scrollToId = vm.returnToId,
                     onScrolledTo = { vm.returnToId = null },
-                    autoPreview = true
+                    autoPreview = true,
+                    onDragSelect = { selected = it }
                 )
             }
             1 -> AlbumsContent(vm, padding) { key -> nav.navigate(Routes.album(key)) }
@@ -334,3 +388,10 @@ private fun StoriesContent(vm: GalleryViewModel, padding: PaddingValues, onOpen:
 private fun Modifier.matchParentSizeCompat(): Modifier = this
     .fillMaxWidth()
     .aspectRatio(16f / 10f)
+
+/** Android Settings mein "Media management" wala page kholo. */
+private fun openManageMedia(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val intent = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${context.packageName}"))
+    runCatching { context.startActivity(intent) }
+}

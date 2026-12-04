@@ -1,6 +1,10 @@
 package com.mygallery.app
 
 import android.app.Application
+import android.content.ContentValues
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.IntentSender
 import android.database.ContentObserver
 import android.os.Handler
@@ -220,6 +224,78 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         MediaStore.createTrashRequest(resolver, items.map { it.uri }, false).intentSender
     }.getOrNull()
 
+    /** Photos ko doosre album mein le jaane ki ijazat. */
+    fun writeRequest(items: List<MediaItem>): IntentSender? = runCatching {
+        if (items.isEmpty()) return null
+        MediaStore.createWriteRequest(resolver, items.map { it.uri }).intentSender
+    }.getOrNull()
+
+    /** Album mein MOVE (asal file us folder mein chali jati hai). */
+    fun moveItems(items: List<MediaItem>, relativePath: String, albumName: String) {
+        val path = normalizePath(relativePath)
+        viewModelScope.launch {
+            val moved = withContext(Dispatchers.IO) {
+                items.count { item ->
+                    runCatching {
+                        val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, path) }
+                        resolver.update(item.uri, values, null, null) > 0
+                    }.getOrDefault(false)
+                }
+            }
+            toast(
+                if (moved == items.size) "Moved ${plural(moved)} to $albumName"
+                else "Moved ${plural(moved)} to $albumName. ${items.size - moved} couldn't be moved."
+            )
+            scheduleRefresh()
+        }
+    }
+
+    /** Album mein COPY (nayi file banti hai, asal wahin rehti hai). */
+    fun copyItems(items: List<MediaItem>, relativePath: String, albumName: String) {
+        val path = normalizePath(relativePath)
+        viewModelScope.launch {
+            val copied = withContext(Dispatchers.IO) { items.count { copyOne(it, path) } }
+            toast(
+                if (copied == items.size) "Copied ${plural(copied)} to $albumName"
+                else "Copied ${plural(copied)} to $albumName. ${items.size - copied} couldn't be copied."
+            )
+            scheduleRefresh()
+        }
+    }
+
+    private fun copyOne(item: MediaItem, path: String): Boolean {
+        val collection = if (item.isVideo) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, path)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val newUri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return false
+        return try {
+            resolver.openInputStream(item.uri).use { input ->
+                resolver.openOutputStream(newUri).use { output ->
+                    if (input == null || output == null) error("stream")
+                    input.copyTo(output)
+                }
+            }
+            resolver.update(newUri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            runCatching { resolver.delete(newUri, null, null) }
+            false
+        }
+    }
+
+    private fun normalizePath(path: String): String = path.trim().trim('/') + "/"
+
+    private fun plural(n: Int) = if (n == 1) "1 item" else "$n items"
+
+    private fun toast(message: String) {
+        Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+    }
+
     fun deleteForeverRequest(items: List<MediaItem>): IntentSender? = runCatching {
         if (items.isEmpty()) return null
         MediaStore.createDeleteRequest(resolver, items.map { it.uri }).intentSender
@@ -263,7 +339,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildAlbums(items: List<MediaItem>): List<Album> =
         items.groupBy { it.bucketId }
-            .map { (id, list) -> Album(id, list.first().bucketName, list.first(), list.size) }
+            .map { (id, list) -> Album(id, list.first().bucketName, list.first(), list.size, list.first().relativePath) }
             .sortedWith(compareBy<Album> { albumRank(it.name) }.thenByDescending { it.cover.dateTaken })
 
     private fun albumRank(name: String): Int = when (name.lowercase()) {

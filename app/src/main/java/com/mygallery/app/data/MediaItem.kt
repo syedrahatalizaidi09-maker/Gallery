@@ -16,7 +16,8 @@ data class MediaItem(
     val width: Int,
     val height: Int,
     val mimeType: String,
-    val dateExpires: Long = 0L // seconds (sirf recycle bin)
+    val dateExpires: Long = 0L, // seconds (sirf recycle bin)
+    val relativePath: String = "" // jaise "DCIM/Camera/"
 )
 
 /** Ek folder / album. */
@@ -24,7 +25,8 @@ data class Album(
     val id: String,
     val name: String,
     val cover: MediaItem,
-    val count: Int
+    val count: Int,
+    val relativePath: String = ""
 )
 
 /** Mahine ke hisaab se "Story". */

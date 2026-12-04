@@ -1,5 +1,11 @@
 package com.mygallery.app.ui.screens
 
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.mygallery.app.ui.components.MoveCopyDialog
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -115,6 +121,7 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
     var showUi by remember { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var albumMode by remember { mutableStateOf<String?>(null) }
     val current = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
 
     // Wapas jaate waqt grid ko batao ke aakhri photo kaun si thi
@@ -135,14 +142,48 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
         vm.viewerJumpId = null
     }
 
+    // Samsung jaisa: neeche swipe = band, upar swipe = details
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var viewerHeight by remember { mutableIntStateOf(1) }
+    val dragScope = rememberCoroutineScope()
+    val dismissFraction = (dragY / viewerHeight).coerceIn(0f, 1f)
+
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .onSizeChanged { viewerHeight = it.height.coerceAtLeast(1) }
+            .background(Color.Black.copy(alpha = 1f - dismissFraction * 0.9f))
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { showUi = false },
+                    onDragEnd = {
+                        when {
+                            dragY > size.height * 0.15f -> nav.popBackStack()
+                            dragY < -size.height * 0.08f -> {
+                                showInfo = true
+                                dragScope.launch { animate(dragY, 0f) { v, _ -> dragY = v } }
+                            }
+                            else -> dragScope.launch { animate(dragY, 0f) { v, _ -> dragY = v } }
+                        }
+                    },
+                    onDragCancel = { dragScope.launch { animate(dragY, 0f) { v, _ -> dragY = v } } }
+                ) { change, dy ->
+                    change.consume()
+                    dragY += dy
+                }
+            }
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val down = dragY.coerceAtLeast(0f)
+                    translationY = if (dragY > 0f) down else dragY * 0.3f
+                    val scale = 1f - dismissFraction * 0.35f
+                    scaleX = scale
+                    scaleY = scale
+                },
             key = { items[it].id }
         ) { page ->
             val item = items[page]
@@ -207,13 +248,23 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
                                 onClick = { menuOpen = false; showInfo = true }
                             )
                             DropdownMenuItem(
+                                text = { Text("Copy to album") },
+                                onClick = { menuOpen = false; albumMode = "copy" }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move to album") },
+                                onClick = { menuOpen = false; albumMode = "move" }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Delete permanently") },
                                 onClick = {
                                     menuOpen = false
                                     val item = current
-                                    requester.request(vm.deleteForeverRequest(listOf(item))) {
-                                        vm.onRemoved(setOf(item.id))
-                                    }
+                                    requester.requestWithConfirm(
+                                        "Delete this ${if (item.isVideo) "video" else "picture"} permanently? It can't be restored.",
+                                        "Delete",
+                                        vm.deleteForeverRequest(listOf(item))
+                                    ) { vm.onRemoved(setOf(item.id)) }
                                 }
                             )
                         }
@@ -251,13 +302,27 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
                 ViewerButton(Icons.Outlined.Share, "Share") { shareItems(context, listOf(current)) }
                 ViewerButton(Icons.Outlined.Delete, "Delete") {
                     val item = current
-                    requester.request(vm.trashRequest(listOf(item))) { vm.onRemoved(setOf(item.id)) }
+                    requester.requestWithConfirm(
+                        "Move this ${if (item.isVideo) "video" else "picture"} to the Recycle bin?",
+                        "Move to Recycle bin",
+                        vm.trashRequest(listOf(item))
+                    ) { vm.onRemoved(setOf(item.id)) }
                 }
             }
         }
     }
 
     if (showInfo) InfoSheet(current) { showInfo = false }
+    albumMode?.let { mode ->
+        MoveCopyDialog(
+            mode = mode,
+            items = listOf(current),
+            vm = vm,
+            requester = requester,
+            onDismiss = { albumMode = null },
+            onFinished = { albumMode = null }
+        )
+    }
 }
 
 @Composable
