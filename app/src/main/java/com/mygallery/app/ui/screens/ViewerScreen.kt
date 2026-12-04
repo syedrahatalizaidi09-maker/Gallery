@@ -124,6 +124,14 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
     }
     val isFav = current.id in favorites
 
+    // Video player se wapas aaye to usi video par jao jo wahan chal rahi thi
+    LaunchedEffect(vm.viewerJumpId) {
+        val id = vm.viewerJumpId ?: return@LaunchedEffect
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx >= 0) pagerState.scrollToPage(idx)
+        vm.viewerJumpId = null
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -136,12 +144,10 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
         ) { page ->
             val item = items[page]
             if (item.isVideo) {
-                VideoThumbPage(
-                    item,
-                    onPlay = {
-                        vm.openPlayer(item)
-                        nav.navigate(Routes.VIDEO)
-                    },
+                VideoInlinePage(
+                    item = item,
+                    active = pagerState.settledPage == page,
+                    controlsVisible = showUi,
                     onTap = { showUi = !showUi }
                 )
             } else {
@@ -176,6 +182,16 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
                             Icon(Icons.Default.MoreVert, contentDescription = "More")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (current.isVideo) {
+                                DropdownMenuItem(
+                                    text = { Text("Open in video player") },
+                                    onClick = {
+                                        menuOpen = false
+                                        vm.openPlayer(current)
+                                        nav.navigate(Routes.VIDEO)
+                                    }
+                                )
+                            }
                             if (!current.isVideo) {
                                 DropdownMenuItem(
                                     text = { Text("Set as wallpaper") },
@@ -185,6 +201,16 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
                             DropdownMenuItem(
                                 text = { Text("Details") },
                                 onClick = { menuOpen = false; showInfo = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete permanently") },
+                                onClick = {
+                                    menuOpen = false
+                                    val item = current
+                                    requester.request(vm.deleteForeverRequest(listOf(item))) {
+                                        vm.onRemoved(setOf(item.id))
+                                    }
+                                }
                             )
                         }
                     }
@@ -314,38 +340,136 @@ fun ZoomableImage(item: MediaItem, onTap: () -> Unit) {
     )
 }
 
-/** Viewer mein video: thumbnail + play button. Dabane par full video player khulta hai. */
+/**
+ * Viewer mein video wahin chalti hai (awaaz ke saath).
+ * Swipe karne par agli/pichli photo ya video aati hai.
+ * Zyada features ke liye: ⋮ > Open in video player.
+ */
 @Composable
-fun VideoThumbPage(item: MediaItem, onPlay: () -> Unit, onTap: () -> Unit) {
+fun VideoInlinePage(item: MediaItem, active: Boolean, controlsVisible: Boolean, onTap: () -> Unit) {
+    val context = LocalContext.current
+    if (!active) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AsyncImage(
+                model = item.uri,
+                contentDescription = item.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+            Icon(Icons.Filled.PlayCircle, null, tint = Color.White, modifier = Modifier.size(64.dp))
+        }
+        return
+    }
+
+    val player = remember(item.id) {
+        ExoPlayer.Builder(context)
+            .setRenderersFactory(
+                androidx.media3.exoplayer.DefaultRenderersFactory(context)
+                    .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                    .setEnableDecoderFallback(true)
+            )
+            .build().apply {
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
+                prepare()
+                playWhenReady = true
+            }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(player, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            player.release()
+        }
+    }
+
+    var isPlaying by remember { mutableStateOf(true) }
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var dragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(player) {
+        while (true) {
+            isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+            if (!dragging) position = player.currentPosition
+            duration = player.duration.coerceAtLeast(0L)
+            delay(250)
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(item.id) { detectTapGestures(onTap = { onTap() }) },
-        contentAlignment = Alignment.Center
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
     ) {
-        AsyncImage(
-            model = item.uri,
-            contentDescription = item.name,
-            contentScale = ContentScale.Fit,
+        // useController = false: is se swipe karke agli photo par ja sakte hain
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                }
+            },
             modifier = Modifier.fillMaxSize()
         )
-        IconButton(
-            onClick = onPlay,
-            modifier = Modifier
-                .size(76.dp)
-                .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-        ) {
-            Icon(
-                Icons.Filled.PlayArrow, contentDescription = "Play video",
-                tint = Color.White, modifier = Modifier.size(48.dp)
-            )
+
+        if (controlsVisible) {
+            IconButton(
+                onClick = {
+                    if (player.isPlaying) player.pause()
+                    else {
+                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                        player.play()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .background(Color.Black.copy(alpha = 0.4f), CircleShape)
+            ) {
+                Icon(
+                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 72.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(formatDuration(position), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                Slider(
+                    value = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                    onValueChange = { f ->
+                        dragging = true
+                        position = (f * duration).toLong()
+                    },
+                    onValueChangeFinished = {
+                        player.seekTo(position)
+                        dragging = false
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+                Text(formatDuration(duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InfoSheet(item: MediaItem, onDismiss: () -> Unit) {
+fun InfoSheet(item: MediaItem, onDismiss: () -> Unit) {
     val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(

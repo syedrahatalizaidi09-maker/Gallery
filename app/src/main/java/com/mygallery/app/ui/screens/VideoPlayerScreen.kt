@@ -37,6 +37,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenLockRotation
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -99,20 +102,43 @@ import kotlin.math.roundToInt
 /** Gallery se khulne wala full-screen video player (delete ke saath). */
 @Composable
 fun VideoPlayerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequester) {
-    val item = vm.playerItem
-    if (item == null) {
+    val start = vm.playerItem
+    if (start == null) {
         LaunchedEffect(Unit) { nav.popBackStack() }
         return
     }
+    // Gallery ki tamam videos (jis list se viewer khula tha)
+    val videos = remember(vm.viewerItems) {
+        vm.viewerItems.filter { it.isVideo }.ifEmpty { listOf(start) }
+    }
+    var item by remember { mutableStateOf(start) }
+    val index = videos.indexOfFirst { it.id == item.id }
+
+    // Band hone par viewer isi video par aaye
+    val latestId by rememberUpdatedState(item.id)
+    DisposableEffect(Unit) {
+        onDispose { vm.viewerJumpId = latestId }
+    }
+
     FullVideoPlayer(
         item = item,
         onBack = { nav.popBackStack() },
         onDelete = {
-            requester.request(vm.trashRequest(listOf(item))) {
-                vm.onRemoved(setOf(item.id))
+            val target = item
+            requester.request(vm.trashRequest(listOf(target))) {
+                vm.onRemoved(setOf(target.id))
                 nav.popBackStack()
             }
         },
+        onDeleteForever = {
+            val target = item
+            requester.request(vm.deleteForeverRequest(listOf(target))) {
+                vm.onRemoved(setOf(target.id))
+                nav.popBackStack()
+            }
+        },
+        onPrevious = if (index > 0) ({ item = videos[index - 1] }) else null,
+        onNext = if (index >= 0 && index < videos.lastIndex) ({ item = videos[index + 1] }) else null,
         doubleTapSeconds = vm.doubleTapSeconds,
         onDoubleTapChange = vm::setDoubleTap
     )
@@ -149,6 +175,9 @@ fun FullVideoPlayer(
     item: MediaItem,
     onBack: () -> Unit,
     onDelete: (() -> Unit)?,
+    onDeleteForever: (() -> Unit)? = null,
+    onPrevious: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
     doubleTapSeconds: Int = 30,
     onDoubleTapChange: ((Int) -> Unit)? = null
 ) {
@@ -195,6 +224,7 @@ fun FullVideoPlayer(
     var error by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var seeking by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
 
     var brightness by remember {
         val current = activity?.window?.attributes?.screenBrightness ?: -1f
@@ -238,6 +268,8 @@ fun FullVideoPlayer(
                 error = "This video can't be played.\n(${e.errorCodeName})"
             }
         }
+        error = null
+        player.setPlaybackSpeed(speed)
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
@@ -418,7 +450,10 @@ fun FullVideoPlayer(
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                     }
                 },
-                update = { view -> view.resizeMode = fit.mode },
+                update = { view ->
+                    if (view.player !== player) view.player = player
+                    view.resizeMode = fit.mode
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -507,6 +542,24 @@ fun FullVideoPlayer(
                         Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = Color.White)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Details") },
+                            onClick = {
+                                menuOpen = false
+                                showInfo = true
+                            }
+                        )
+                        if (onDeleteForever != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete permanently") },
+                                onClick = {
+                                    menuOpen = false
+                                    player.pause()
+                                    onDeleteForever()
+                                }
+                            )
+                        }
+                        HorizontalDivider()
                         Text(
                             "Playback speed",
                             style = MaterialTheme.typography.labelMedium,
@@ -593,6 +646,12 @@ fun FullVideoPlayer(
                         Text("  ${fit.label}", color = Color.White)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) {
+                            Icon(
+                                Icons.Filled.SkipPrevious, contentDescription = "Previous video",
+                                tint = if (onPrevious != null) Color.White else Color.White.copy(alpha = 0.3f)
+                            )
+                        }
                         IconButton(onClick = { seekBy(-10_000) }) {
                             Icon(Icons.Filled.Replay10, contentDescription = "Back 10 seconds", tint = Color.White)
                         }
@@ -613,6 +672,12 @@ fun FullVideoPlayer(
                         IconButton(onClick = { seekBy(10_000) }) {
                             Icon(Icons.Filled.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White)
                         }
+                        IconButton(onClick = { onNext?.invoke() }, enabled = onNext != null) {
+                            Icon(
+                                Icons.Filled.SkipNext, contentDescription = "Next video",
+                                tint = if (onNext != null) Color.White else Color.White.copy(alpha = 0.3f)
+                            )
+                        }
                     }
                     TextButton(onClick = {
                         val next = SPEEDS[(SPEEDS.indexOf(speed).coerceAtLeast(0) + 1) % SPEEDS.size]
@@ -625,4 +690,6 @@ fun FullVideoPlayer(
             }
         }
     }
+
+    if (showInfo) InfoSheet(item) { showInfo = false }
 }

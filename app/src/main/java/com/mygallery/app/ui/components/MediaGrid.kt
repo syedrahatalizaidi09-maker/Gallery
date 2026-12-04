@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,11 +59,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.mygallery.app.data.MediaItem
 import kotlinx.coroutines.delay
+
+/** Ek waqt mein zyada se zyada itni videos grid mein chalengi. */
+private const val MAX_PREVIEWS = 6
 
 private sealed interface GridRow {
     val key: Any
@@ -140,50 +146,17 @@ fun MediaGrid(
         onScrolledTo()
     }
 
-    // Grid mein chalne wali video ke liye ek hi player
-    val previewPlayer = remember(autoPreview) {
-        if (!autoPreview) null
-        else ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            repeatMode = Player.REPEAT_MODE_ONE
-        }
-    }
-    DisposableEffect(previewPlayer) {
-        onDispose { previewPlayer?.release() }
-    }
-    var previewId by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(previewPlayer, rows) {
-        val player = previewPlayer ?: return@LaunchedEffect
-        var secondsOnCurrent = 0
-        while (true) {
-            val visibleVideos = state.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-                (rows.getOrNull(info.index) as? CellRow)?.item?.takeIf { it.isVideo }
-            }
-            if (visibleVideos.isEmpty() || state.isScrollInProgress) {
-                if (previewId != null) {
-                    player.stop()
-                    previewId = null
-                }
-            } else {
-                val current = visibleVideos.indexOfFirst { it.id == previewId }
-                // Har 5 second baad screen par agli video
-                val next = when {
-                    current < 0 -> visibleVideos.first()
-                    secondsOnCurrent >= 5 -> visibleVideos[(current + 1) % visibleVideos.size]
-                    else -> null
-                }
-                if (next != null) {
-                    if (next.id != previewId) {
-                        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(next.uri))
-                        player.prepare()
-                        player.play()
-                        previewId = next.id
-                    }
-                    secondsOnCurrent = 0
-                }
-            }
-            delay(1000)
-            secondsOnCurrent++
+    // Screen par nazar aane wali saari videos ek saath chalti hain (bina awaaz).
+    // Scroll ke dauran ruk jati hain taa ke grid smooth rahe.
+    val activePreviewIds by remember(rows, autoPreview) {
+        derivedStateOf {
+            if (!autoPreview || state.isScrollInProgress) emptySet()
+            else state.layoutInfo.visibleItemsInfo.asSequence()
+                .mapNotNull { (rows.getOrNull(it.index) as? CellRow)?.item }
+                .filter { it.isVideo }
+                .take(MAX_PREVIEWS)
+                .map { it.id }
+                .toSet()
         }
     }
 
@@ -237,7 +210,7 @@ fun MediaGrid(
                     onClick = { onItemClick(row.index) },
                     onLongClick = { onItemLongClick(row.item) },
                     badge = badge,
-                    previewPlayer = if (row.item.id == previewId) previewPlayer else null
+                    previewActive = row.item.id in activePreviewIds
                 )
             }
         }
@@ -276,7 +249,7 @@ private fun Thumbnail(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     badge: (@Composable BoxScope.(MediaItem) -> Unit)?,
-    previewPlayer: ExoPlayer? = null
+    previewActive: Boolean = false
 ) {
     val context = LocalContext.current
     val request = remember(item.uri) {
@@ -297,8 +270,8 @@ private fun Thumbnail(
                 .fillMaxSize()
                 .then(if (selected) Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp)) else Modifier)
         )
-        if (previewPlayer != null && !selected) {
-            VideoPreviewSurface(previewPlayer, Modifier.fillMaxSize())
+        if (previewActive && item.isVideo && !selected) {
+            GridVideoPreview(item, Modifier.fillMaxSize())
         }
         if (item.isVideo) {
             Row(
@@ -335,6 +308,37 @@ private fun Thumbnail(
             )
         }
     }
+}
+
+/** Ek grid cell ka apna halka player: bina awaaz, baar baar chalta hai. */
+@Composable
+private fun GridVideoPreview(item: MediaItem, modifier: Modifier) {
+    val context = LocalContext.current
+    val player = remember(item.uri) {
+        ExoPlayer.Builder(context)
+            // Chhota buffer: jaldi shuru ho, kam memory
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(1_500, 4_000, 300, 600)
+                    .build()
+            )
+            .build()
+            .apply {
+                volume = 0f
+                repeatMode = Player.REPEAT_MODE_ONE
+                // Awaaz decode hi na karo: CPU bachta hai, video smooth chalti hai
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                    .build()
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
+                prepare()
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    VideoPreviewSurface(player, modifier)
 }
 
 /** Grid ke andar chhota sa (crop kiya hua) chalta video. */

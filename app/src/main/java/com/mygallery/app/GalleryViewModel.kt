@@ -68,6 +68,9 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     /** Viewer mein aakhri dekhi gayi photo: wapas aane par grid wahin scroll hota hai. */
     var returnToId by mutableStateOf<Long?>(null)
 
+    /** Video player band hone par viewer is video par aa jaye. */
+    var viewerJumpId by mutableStateOf<Long?>(null)
+
     /** Full-screen video player mein kaun si video chal rahi hai. */
     var playerItem by mutableStateOf<MediaItem?>(null)
         private set
