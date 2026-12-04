@@ -113,14 +113,23 @@ fun VideoPlayerScreen(vm: GalleryViewModel, nav: NavController, requester: Media
     }
     var item by remember { mutableStateOf(start) }
     val index = videos.indexOfFirst { it.id == item.id }
+    val player = remember { vm.videoPlayer() }
+
+    // Wohi player jo viewer mein chal raha tha: video wahin se aage chalti hai
+    LaunchedEffect(item.id) { vm.playVideo(item) }
 
     // Band hone par viewer isi video par aaye
     val latestId by rememberUpdatedState(item.id)
     DisposableEffect(Unit) {
-        onDispose { vm.viewerJumpId = latestId }
+        vm.fullPlayerOpen = true
+        onDispose {
+            vm.fullPlayerOpen = false
+            vm.viewerJumpId = latestId
+        }
     }
 
     FullVideoPlayer(
+        player = player,
         item = item,
         onBack = { nav.popBackStack() },
         onDelete = {
@@ -142,6 +151,26 @@ fun VideoPlayerScreen(vm: GalleryViewModel, nav: NavController, requester: Media
         doubleTapSeconds = vm.doubleTapSeconds,
         onDoubleTapChange = vm::setDoubleTap
     )
+}
+
+/** Video player banata hai: pehle phone ke decoders, na chalein to FFmpeg (AC3, DTS waghera). */
+@OptIn(UnstableApi::class)
+fun buildVideoPlayer(context: Context): ExoPlayer {
+    val renderers = DefaultRenderersFactory(context)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setEnableDecoderFallback(true)
+    val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+    return ExoPlayer.Builder(context, renderers)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractors))
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .build()
 }
 
 private fun Context.findActivity(): Activity? {
@@ -172,6 +201,7 @@ private enum class Fit(val label: String, val mode: Int) {
 @OptIn(UnstableApi::class)
 @Composable
 fun FullVideoPlayer(
+    player: ExoPlayer,
     item: MediaItem,
     onBack: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -186,31 +216,7 @@ fun FullVideoPlayer(
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
 
-    val player = remember(item.uri) {
-        // Pehle phone ke apne decoders, na chalein to FFmpeg (AC3, DTS waghera)
-        val renderers = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true)
-        val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
-        ExoPlayer.Builder(context, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractors))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-                setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
-                prepare()
-                playWhenReady = true
-            }
-    }
-
-    var isPlaying by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(player.isPlaying || player.playWhenReady) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -268,14 +274,15 @@ fun FullVideoPlayer(
                 error = "This video can't be played.\n(${e.errorCodeName})"
             }
         }
-        error = null
         player.setPlaybackSpeed(speed)
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
-            player.release()
+            player.setPlaybackSpeed(1f)
         }
     }
+
+    LaunchedEffect(item.id) { error = null }
 
     // App background mein jaye to video ruk jaye
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -450,6 +457,7 @@ fun FullVideoPlayer(
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                     }
                 },
+                onRelease = { view -> view.player = null },
                 update = { view ->
                     if (view.player !== player) view.player = player
                     view.resizeMode = fit.mode

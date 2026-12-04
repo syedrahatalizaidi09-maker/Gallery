@@ -120,7 +120,10 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
     // Wapas jaate waqt grid ko batao ke aakhri photo kaun si thi
     val latestId by rememberUpdatedState(current.id)
     DisposableEffect(Unit) {
-        onDispose { vm.onViewerClosed(latestId) }
+        onDispose {
+            vm.onViewerClosed(latestId)
+            if (!vm.fullPlayerOpen) vm.stopVideo()
+        }
     }
     val isFav = current.id in favorites
 
@@ -145,6 +148,7 @@ fun ViewerScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReque
             val item = items[page]
             if (item.isVideo) {
                 VideoInlinePage(
+                    vm = vm,
                     item = item,
                     active = pagerState.settledPage == page,
                     controlsVisible = showUi,
@@ -346,8 +350,13 @@ fun ZoomableImage(item: MediaItem, onTap: () -> Unit) {
  * Zyada features ke liye: ⋮ > Open in video player.
  */
 @Composable
-fun VideoInlinePage(item: MediaItem, active: Boolean, controlsVisible: Boolean, onTap: () -> Unit) {
-    val context = LocalContext.current
+fun VideoInlinePage(
+    vm: GalleryViewModel,
+    item: MediaItem,
+    active: Boolean,
+    controlsVisible: Boolean,
+    onTap: () -> Unit
+) {
     if (!active) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AsyncImage(
@@ -361,28 +370,21 @@ fun VideoInlinePage(item: MediaItem, active: Boolean, controlsVisible: Boolean, 
         return
     }
 
-    val player = remember(item.id) {
-        ExoPlayer.Builder(context)
-            .setRenderersFactory(
-                androidx.media3.exoplayer.DefaultRenderersFactory(context)
-                    .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                    .setEnableDecoderFallback(true)
-            )
-            .build().apply {
-                setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
-                prepare()
-                playWhenReady = true
-            }
-    }
+    // Poori app ka ek hi player (ViewModel mein)
+    val player = remember { vm.videoPlayer() }
+    LaunchedEffect(item.id) { vm.playVideo(item) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(player, lifecycleOwner) {
+    DisposableEffect(item.id, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) player.pause()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            player.release()
+            // Swipe karke agle page par gaye: video rok do
+            // (full video player khul raha ho to nahi, wahan yahi video chalti rahegi)
+            if (!vm.fullPlayerOpen) player.pause()
         }
     }
 
@@ -414,6 +416,8 @@ fun VideoInlinePage(item: MediaItem, active: Boolean, controlsVisible: Boolean, 
                     setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                 }
             },
+            onRelease = { view -> view.player = null },
+            update = { view -> if (view.player !== player) view.player = player },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -516,7 +520,15 @@ fun ExternalViewer(uri: Uri, mimeType: String?, onClose: () -> Unit) {
             .background(Color.Black)
     ) {
         if (isVideo) {
-            FullVideoPlayer(item, onBack = onClose, onDelete = null)
+            val context = LocalContext.current
+            val player = remember { buildVideoPlayer(context) }
+            DisposableEffect(player) {
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
+                player.prepare()
+                player.playWhenReady = true
+                onDispose { player.release() }
+            }
+            FullVideoPlayer(player, item, onBack = onClose, onDelete = null)
         } else {
             ZoomableImage(item, onTap = {})
             IconButton(

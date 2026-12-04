@@ -12,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.mygallery.app.ui.screens.buildVideoPlayer
 import com.mygallery.app.data.Album
 import com.mygallery.app.data.FavoritesStore
 import com.mygallery.app.data.MediaItem
@@ -88,6 +91,50 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openPlayer(item: MediaItem) {
         playerItem = item
+        // Wapas aane par viewer isi video se shuru ho
+        val idx = viewerItems.indexOfFirst { it.id == item.id }
+        if (idx >= 0) viewerStart = idx
+    }
+
+    // ---------- Ek hi video player poori app ke liye ----------
+    // Viewer aur full video player dono yahi player use karte hain,
+    // is liye swipe / back par baar baar naya player nahi banta (crash nahi hota)
+    // aur "Open in video player" par video wahin se aage chalti hai.
+
+    private var sharedPlayer: ExoPlayer? = null
+    private var currentVideoId: Long? = null
+
+    /** Full video player khula hai (viewer se player par jaate waqt video na ruke). */
+    var fullPlayerOpen = false
+
+    fun videoPlayer(): ExoPlayer =
+        sharedPlayer ?: buildVideoPlayer(getApplication()).also { sharedPlayer = it }
+
+    fun playVideo(item: MediaItem) {
+        val p = videoPlayer()
+        if (currentVideoId != item.id) {
+            p.setMediaItem(androidx.media3.common.MediaItem.fromUri(item.uri))
+            p.prepare()
+            currentVideoId = item.id
+        } else if (p.playbackState == Player.STATE_IDLE) {
+            p.prepare()
+        } else if (p.playbackState == Player.STATE_ENDED) {
+            p.seekTo(0L)
+        }
+        p.playWhenReady = true
+    }
+
+    fun pauseVideo() {
+        sharedPlayer?.pause()
+    }
+
+    /** Viewer band: player ko khali kar do taa ke grid ki previews ke liye jagah bane. */
+    fun stopVideo() {
+        sharedPlayer?.let {
+            it.stop()
+            it.clearMediaItems()
+        }
+        currentVideoId = null
     }
 
     private var started = false
@@ -128,6 +175,8 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         resolver.unregisterContentObserver(observer)
+        sharedPlayer?.release()
+        sharedPlayer = null
     }
 
     // ---------- Grid ----------
@@ -178,6 +227,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Delete hone ke baad list foran update karo. */
     fun onRemoved(ids: Set<Long>) {
+        if (currentVideoId in ids) stopVideo()
         _media.value = _media.value.filterNot { it.id in ids }
         viewerItems = viewerItems.filterNot { it.id in ids }
         scheduleRefresh()

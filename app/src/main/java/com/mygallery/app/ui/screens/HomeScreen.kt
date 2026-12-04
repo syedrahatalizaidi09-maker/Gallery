@@ -38,6 +38,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,7 +86,11 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     BackHandler(enabled = selected.isEmpty() && tab != 0) { tab = 0 }
 
+    // One UI jaisa: bara title jo scroll karne par chhota ho jata hai
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             if (selected.isNotEmpty()) {
                 SelectionTopBar(
@@ -92,8 +99,22 @@ fun HomeScreen(vm: GalleryViewModel, nav: NavController, requester: MediaRequest
                     onSelectAll = { selected = media.map { it.id }.toSet() }
                 )
             } else {
-                TopAppBar(
-                    title = { Text(tabTitles[tab], fontWeight = FontWeight.SemiBold) },
+                LargeTopAppBar(
+                    scrollBehavior = scrollBehavior,
+                    title = {
+                        Column {
+                            Text(tabTitles[tab], fontWeight = FontWeight.SemiBold)
+                            if (tab == 0 && media.isNotEmpty()) {
+                                val photos = media.count { !it.isVideo }
+                                val videos = media.size - photos
+                                Text(
+                                    "$photos pictures, $videos videos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
                     actions = {
                         IconButton(onClick = { nav.navigate(Routes.SEARCH) }) {
                             Icon(Icons.Default.Search, contentDescription = "Search")

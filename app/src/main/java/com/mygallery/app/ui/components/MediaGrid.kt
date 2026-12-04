@@ -68,7 +68,7 @@ import com.mygallery.app.data.MediaItem
 import kotlinx.coroutines.delay
 
 /** Ek waqt mein zyada se zyada itni videos grid mein chalengi. */
-private const val MAX_PREVIEWS = 4
+private const val MAX_PREVIEWS = 3
 
 private sealed interface GridRow {
     val key: Any
@@ -315,6 +315,15 @@ private fun Thumbnail(
 private fun GridVideoPreview(item: MediaItem, modifier: Modifier) {
     val context = LocalContext.current
     val player = remember(item.uri) {
+        runCatching { buildPreviewPlayer(context, item) }.getOrNull()
+    } ?: return
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    VideoPreviewSurface(player, modifier)
+}
+
+private fun buildPreviewPlayer(context: android.content.Context, item: MediaItem): ExoPlayer =
         ExoPlayer.Builder(context)
             // Chhota buffer: jaldi shuru ho, kam memory
             .setLoadControl(
@@ -334,12 +343,6 @@ private fun GridVideoPreview(item: MediaItem, modifier: Modifier) {
                 prepare()
                 playWhenReady = true
             }
-    }
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
-    VideoPreviewSurface(player, modifier)
-}
 
 /** Grid ke andar chhota sa (crop kiya hua) chalta video. */
 @Composable
