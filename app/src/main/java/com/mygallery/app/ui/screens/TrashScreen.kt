@@ -94,7 +94,7 @@ fun TrashScreen(vm: GalleryViewModel, nav: NavController, requester: MediaReques
         if (trash.isEmpty()) {
             EmptyView(
                 "Recycle bin is empty", padding,
-                "Delete ki gayi photos aur videos 30 din tak yahan rehti hain, phir hamesha ke liye delete ho jati hain."
+                "Deleted photos and videos stay here for 30 days before they're permanently deleted."
             )
         } else {
             MediaGrid(

@@ -249,7 +249,7 @@ private fun AlbumCard(title: String, cover: MediaItem, count: Int, onClick: () -
 private fun StoriesContent(vm: GalleryViewModel, padding: PaddingValues, onOpen: (String) -> Unit) {
     val stories by vm.stories.collectAsStateWithLifecycle()
     if (stories.isEmpty()) {
-        EmptyView("No stories yet", padding, "Stories aapki photos se har mahine khud ban jati hain.")
+        EmptyView("No stories yet", padding, "Stories are created automatically from your photos every month.")
         return
     }
     LazyColumn(

@@ -135,7 +135,7 @@ private fun PermissionGate(content: @Composable () -> Unit) {
             Text("Welcome to Gallery", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Apni photos aur videos dekhne ke liye Gallery ko ijazat dein.",
+                "Allow Gallery to access your photos and videos.",
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

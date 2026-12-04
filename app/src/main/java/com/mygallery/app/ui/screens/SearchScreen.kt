@@ -79,7 +79,7 @@ fun SearchScreen(vm: GalleryViewModel, nav: NavController) {
         when {
             query.isBlank() -> EmptyView(
                 "Search your pictures", padding,
-                "Album ka naam, file ka naam, date (jaise \"december\" ya \"2025\") ya \"video\" likhein."
+                "Type an album name, file name, date (like \"december\" or \"2025\") or \"video\"."
             )
             results.isEmpty() -> EmptyView("No results", padding)
             else -> MediaGrid(
