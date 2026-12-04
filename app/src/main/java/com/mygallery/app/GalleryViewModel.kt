@@ -1,0 +1,216 @@
+package com.mygallery.app
+
+import android.app.Application
+import android.content.IntentSender
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mygallery.app.data.Album
+import com.mygallery.app.data.FavoritesStore
+import com.mygallery.app.data.MediaItem
+import com.mygallery.app.data.MediaRepository
+import com.mygallery.app.data.Story
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+class GalleryViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val resolver = app.contentResolver
+    private val repo = MediaRepository(app)
+    private val favStore = FavoritesStore(app)
+
+    private val _media = MutableStateFlow<List<MediaItem>>(emptyList())
+    val media: StateFlow<List<MediaItem>> = _media.asStateFlow()
+
+    private val _trash = MutableStateFlow<List<MediaItem>>(emptyList())
+    val trash: StateFlow<List<MediaItem>> = _trash.asStateFlow()
+
+    private val _favorites = MutableStateFlow(favStore.load())
+    val favorites: StateFlow<Set<Long>> = _favorites.asStateFlow()
+
+    private val _loading = MutableStateFlow(true)
+    val loading: StateFlow<Boolean> = _loading.asStateFlow()
+
+    private val _gridColumns = MutableStateFlow(4)
+    val gridColumns: StateFlow<Int> = _gridColumns.asStateFlow()
+
+    val albums: StateFlow<List<Album>> =
+        _media.map { buildAlbums(it) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val stories: StateFlow<List<Story>> =
+        _media.map { buildStories(it) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Full-screen viewer kaun si list dikhaye. */
+    var viewerItems by mutableStateOf<List<MediaItem>>(emptyList())
+        private set
+    var viewerStart by mutableIntStateOf(0)
+        private set
+
+    private var started = false
+    private var refreshJob: Job? = null
+
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            scheduleRefresh()
+        }
+    }
+
+    fun start() {
+        if (started) return
+        started = true
+        resolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        resolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        refresh()
+    }
+
+    fun refresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch { load() }
+    }
+
+    private fun scheduleRefresh() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            delay(400)
+            load()
+        }
+    }
+
+    private suspend fun load() {
+        _media.value = repo.loadMedia()
+        _trash.value = repo.loadTrash()
+        _loading.value = false
+    }
+
+    override fun onCleared() {
+        resolver.unregisterContentObserver(observer)
+    }
+
+    // ---------- Grid ----------
+
+    fun setGridColumns(n: Int) {
+        _gridColumns.value = n.coerceIn(2, 7)
+    }
+
+    // ---------- Viewer ----------
+
+    fun openViewer(items: List<MediaItem>, index: Int) {
+        viewerItems = items
+        viewerStart = index
+    }
+
+    // ---------- Favourites ----------
+
+    fun toggleFavorite(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        val current = _favorites.value
+        val updated = if (ids.all { it in current }) current - ids.toSet() else current + ids
+        _favorites.value = updated
+        favStore.save(updated)
+    }
+
+    // ---------- Delete / Recycle bin (Android system popup) ----------
+
+    fun trashRequest(items: List<MediaItem>): IntentSender? = runCatching {
+        if (items.isEmpty()) return null
+        MediaStore.createTrashRequest(resolver, items.map { it.uri }, true).intentSender
+    }.getOrNull()
+
+    fun restoreRequest(items: List<MediaItem>): IntentSender? = runCatching {
+        if (items.isEmpty()) return null
+        MediaStore.createTrashRequest(resolver, items.map { it.uri }, false).intentSender
+    }.getOrNull()
+
+    fun deleteForeverRequest(items: List<MediaItem>): IntentSender? = runCatching {
+        if (items.isEmpty()) return null
+        MediaStore.createDeleteRequest(resolver, items.map { it.uri }).intentSender
+    }.getOrNull()
+
+    /** Delete hone ke baad list foran update karo. */
+    fun onRemoved(ids: Set<Long>) {
+        _media.value = _media.value.filterNot { it.id in ids }
+        viewerItems = viewerItems.filterNot { it.id in ids }
+        scheduleRefresh()
+    }
+
+    // ---------- Albums / Stories / Search ----------
+
+    fun itemsFor(key: String, media: List<MediaItem>, favorites: Set<Long>): List<MediaItem> = when {
+        key == KEY_FAVORITES -> media.filter { it.id in favorites }
+        key == KEY_VIDEOS -> media.filter { it.isVideo }
+        key.startsWith(STORY_PREFIX) -> {
+            val month = key.removePrefix(STORY_PREFIX)
+            media.filter { monthKey(it) == month }
+        }
+        else -> media.filter { it.bucketId == key }
+    }
+
+    fun search(media: List<MediaItem>, query: String): List<MediaItem> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val wantsVideos = q == "video" || q == "videos"
+        return media.filter { item ->
+            (wantsVideos && item.isVideo) ||
+                item.name.lowercase().contains(q) ||
+                item.bucketName.lowercase().contains(q) ||
+                searchDate(item).contains(q)
+        }
+    }
+
+    private fun searchDate(item: MediaItem): String =
+        Instant.ofEpochMilli(item.dateTaken).atZone(ZoneId.systemDefault())
+            .format(SEARCH_DATE).lowercase()
+
+    private fun buildAlbums(items: List<MediaItem>): List<Album> =
+        items.groupBy { it.bucketId }
+            .map { (id, list) -> Album(id, list.first().bucketName, list.first(), list.size) }
+            .sortedWith(compareBy<Album> { albumRank(it.name) }.thenByDescending { it.cover.dateTaken })
+
+    private fun albumRank(name: String): Int = when (name.lowercase()) {
+        "camera" -> 0
+        "screenshots" -> 1
+        "screen recordings", "screenrecorder" -> 2
+        "download", "downloads" -> 3
+        else -> 4
+    }
+
+    private fun buildStories(items: List<MediaItem>): List<Story> =
+        items.groupBy { monthKey(it) }.map { (month, list) ->
+            Story(
+                key = STORY_PREFIX + month,
+                title = YearMonth.parse(month).format(MONTH_TITLE),
+                cover = list.first(),
+                count = list.size
+            )
+        }
+
+    private fun monthKey(item: MediaItem): String =
+        YearMonth.from(Instant.ofEpochMilli(item.dateTaken).atZone(ZoneId.systemDefault())).toString()
+
+    companion object {
+        const val KEY_FAVORITES = "fav"
+        const val KEY_VIDEOS = "videos"
+        const val STORY_PREFIX = "story_"
+        private val MONTH_TITLE = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
+        private val SEARCH_DATE = DateTimeFormatter.ofPattern("d MMMM yyyy EEEE", Locale.ENGLISH)
+    }
+}
