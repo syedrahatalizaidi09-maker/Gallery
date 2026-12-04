@@ -68,7 +68,7 @@ import com.mygallery.app.data.MediaItem
 import kotlinx.coroutines.delay
 
 /** Ek waqt mein zyada se zyada itni videos grid mein chalengi. */
-private const val MAX_PREVIEWS = 6
+private const val MAX_PREVIEWS = 4
 
 private sealed interface GridRow {
     val key: Any
@@ -140,7 +140,7 @@ fun MediaGrid(
             val last = visible.lastOrNull()?.index ?: -1
             val comfortablyVisible = idx > first && idx < last
             if (!comfortablyVisible) {
-                state.scrollToItem(idx, -(state.layoutInfo.viewportSize.height / 3))
+                state.scrollToItem((idx - columns).coerceAtLeast(0))
             }
         }
         onScrolledTo()
@@ -344,12 +344,11 @@ private fun GridVideoPreview(item: MediaItem, modifier: Modifier) {
 /** Grid ke andar chhota sa (crop kiya hua) chalta video. */
 @Composable
 private fun VideoPreviewSurface(player: ExoPlayer, modifier: Modifier) {
-    val context = LocalContext.current
-    val textureView = remember { TextureView(context) }
     var firstFrame by remember { mutableStateOf(false) }
     var videoSize by remember { mutableStateOf(player.videoSize) }
+    var textureView by remember { mutableStateOf<TextureView?>(null) }
 
-    DisposableEffect(player, textureView) {
+    DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 firstFrame = true
@@ -360,11 +359,12 @@ private fun VideoPreviewSurface(player: ExoPlayer, modifier: Modifier) {
             }
         }
         player.addListener(listener)
-        player.setVideoTextureView(textureView)
-        onDispose {
-            player.removeListener(listener)
-            player.clearVideoTextureView(textureView)
-        }
+        onDispose { player.removeListener(listener) }
+    }
+    DisposableEffect(player, textureView) {
+        val tv = textureView
+        if (tv != null) player.setVideoTextureView(tv)
+        onDispose { if (tv != null) player.clearVideoTextureView(tv) }
     }
 
     BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
@@ -379,7 +379,7 @@ private fun VideoPreviewSurface(player: ExoPlayer, modifier: Modifier) {
             else maxWidth to (maxWidth / videoRatio)
         } else maxWidth to maxHeight
         AndroidView(
-            factory = { textureView },
+            factory = { ctx -> TextureView(ctx).also { textureView = it } },
             modifier = Modifier
                 .requiredSize(w, h)
                 .alpha(if (firstFrame) 1f else 0f)

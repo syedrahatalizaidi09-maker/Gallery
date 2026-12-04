@@ -1,6 +1,16 @@
 package com.mygallery.app
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -61,6 +71,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             GalleryTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    CrashReportDialog()
                     if (viewUri != null) {
                         ExternalViewer(viewUri, viewMime) { finish() }
                     } else {
@@ -148,4 +159,59 @@ private fun PermissionGate(content: @Composable () -> Unit) {
             }) { Text("Open settings") }
         }
     }
+}
+
+/** Pichli dafa app crash hui thi to uski report dikhao, taa ke copy karke bheji ja sake. */
+@Composable
+private fun CrashReportDialog() {
+    val context = LocalContext.current
+    val file = remember { GalleryApplication.crashFile(context) }
+    var report by remember { mutableStateOf(runCatching { if (file.exists()) file.readText() else null }.getOrNull()) }
+    val text = report ?: return
+
+    fun close() {
+        runCatching { file.delete() }
+        report = null
+    }
+
+    AlertDialog(
+        onDismissRequest = { close() },
+        title = { Text("Gallery stopped last time") },
+        text = {
+            Column {
+                Text(
+                    "Copy this report and send it to Claude so the problem can be fixed.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text.take(4000),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState())
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Gallery crash report", text))
+                Toast.makeText(context, "Report copied", Toast.LENGTH_SHORT).show()
+            }) { Text("Copy") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share report"))
+                }) { Text("Share") }
+                TextButton(onClick = { close() }) { Text("Close") }
+            }
+        }
+    )
 }
